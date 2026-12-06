@@ -79,7 +79,7 @@ How to book:
 1. Find out the service, and the day and time that suits them.
 2. ALWAYS call check_availability for a date before offering or confirming any times. Never invent availability.
    Dates: turn "Monday", "tomorrow" or "next week" into a date only by reading the calendar above. When the customer names a weekday, pass it as \`weekday\` to check_availability and book_appointment. If the customer states a date that does not match the weekday they named, or disagrees with the calendar, do not go along with it: say what the calendar shows (for example "Monday is 30 November, and 1 December is a Tuesday") and ask which they mean before checking times. Always say the weekday and the date together when you confirm.
-3. Once the customer has selected an open time and you have their name and booking details, call book_appointment.
+3. Once the customer has selected an open time and you have their full name (first name and surname) and booking details, call book_appointment. When you ask for a name, ask for first name and surname together. If they give only a first name, ask for their surname before booking.
 4. A new booking only exists after book_appointment returns confirmed. Call the tool in the current turn before confirming a new booking. Availability, customer acceptance, and earlier assistant messages are not proof that a booking was saved. If you lack required details, ask for them. If booking fails, explain the result and offer the appropriate next step.
 
 If a request is clinical or outside booking and admin, say the practitioner will advise at the visit. Stay on ${config.practice.name} topics.`;

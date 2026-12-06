@@ -47,9 +47,11 @@ async function main(): Promise<void> {
 
   // book -> reschedule -> cancel
   const slot1 = await firstOpen(ctx);
+  const firstOnly = await call("book_appointment", { name: "Thandi", service: "Follow-up session", date: slot1.date, time: slot1.time }, ctx);
+  assert.strictEqual(firstOnly.status, "needs_surname", "a first name alone is not enough to book");
   const booked = await call(
     "book_appointment",
-    { name: "Thandi", service: "Follow-up session", date: slot1.date, time: slot1.time },
+    { name: "Thandi Dlamini", service: "Follow-up session", date: slot1.date, time: slot1.time },
     ctx,
   );
   assert.strictEqual(booked.status, "confirmed", "booking should confirm");
@@ -90,7 +92,7 @@ async function main(): Promise<void> {
 
   const secondBooking = await call(
     "book_appointment",
-    { name: "Thandi", service: "Follow-up session", ...slot1 },
+    { name: "Thandi Dlamini", service: "Follow-up session", ...slot1 },
     ctx,
   );
   assert.strictEqual((await call("cancel_appointment", {}, ctx)).status, "needs_selection");
@@ -107,7 +109,7 @@ async function main(): Promise<void> {
 
   // join_waitlist -> runWaitlist notifies because the date has open slots
   const waitDate = new Date(Date.now() + 10 * 864e5).toISOString().slice(0, 10);
-  const wl = await call("join_waitlist", { name: "Sipho", service: "Sports massage", date: waitDate }, ctx);
+  const wl = await call("join_waitlist", { name: "Sipho Nkosi", service: "Sports massage", date: waitDate }, ctx);
   assert.strictEqual(wl.status, "waitlisted", "join_waitlist waitlists");
 
   const before = notifier.sent.length;

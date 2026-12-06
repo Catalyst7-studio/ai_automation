@@ -378,9 +378,12 @@ export async function runBrain(inp: BrainInput): Promise<string> {
   ];
   const knownName = await inp.store.getCustomerName(inp.customerId);
   if (knownName) {
+    const complete = knownName.trim().split(/\s+/).length >= 2;
     system.push({
       type: "text",
-      text: `Customer name on file: ${knownName}. Use it. Do not ask for their name again; only confirm it if they say the booking is for someone else.`,
+      text: complete
+        ? `Customer name on file: ${knownName}. Use it. Do not ask for their name again; only confirm it if they say the booking is for someone else.`
+        : `Customer first name on file: ${knownName}. Use it, but ask for their surname before booking, then book with the full name.`,
     });
   }
   if (change) {

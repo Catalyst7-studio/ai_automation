@@ -37,7 +37,7 @@ async function setup(bookings: number) {
     }
     assert.ok(booked, "found an open slot");
     used.push(booked.date);
-    const r = JSON.parse(await executeTool("book_appointment", { name: "Thandi", service: "Follow-up session", ...booked }, ctx));
+    const r = JSON.parse(await executeTool("book_appointment", { name: "Thandi Dlamini", service: "Follow-up session", ...booked }, ctx));
     assert.equal(r.status, "confirmed");
     refs.push(r.reference);
   }
