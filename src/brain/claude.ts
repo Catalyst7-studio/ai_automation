@@ -223,11 +223,50 @@ async function changeHelp(inp: BrainInput, tool?: string): Promise<string> {
     return "I can't see an upcoming booking on this number. If you booked with a different number, send me your reference (it looks like C7-AB12) and I'll sort it out.";
   if (bookings.length === 1)
     return `I found your ${bookingLabel(bookings[0], timeZone)}. Reply "${verb} it" and I'll do that now.`;
+  return numberedList(verb, bookings, timeZone);
+}
+
+// "Which booking would you like to cancel? Reply with the number:\n1. ...". handleNumberedChoice
+// reads this exact shape back out of the history, so keep the two in step.
+function numberedList(verb: string, bookings: BookingSummary[], timeZone: string): string {
   const options = bookings
     .slice(0, 5)
     .map((b, i) => `${i + 1}. ${bookingLabel(b, timeZone)}`)
     .join("\n");
-  return `Which booking would you like to ${verb}? Reply with the number:\n${options}`;
+  const more = bookings.length > 5 ? "\nIf it's not one of these, tell me the date." : "";
+  return `Which booking would you like to ${verb}? Reply with the number:\n${options}${more}`;
+}
+
+const NUMBER_REPLY = /^\s*(?:no\.?\s*|number\s*|option\s*|#)?([1-5])\s*[.!]?\s*$/i;
+const NUMBERED_ASK = /Which booking would you like to (cancel|move|postpone|reschedule)\? Reply with the number/;
+
+// The customer answered a numbered booking list with a bare number. Resolve it here, with no model
+// call: re-read their bookings, check the chosen line still matches what we showed, then act.
+async function handleNumberedChoice(inp: BrainInput, ctx: ToolCtx): Promise<string | undefined> {
+  const pick = inp.userText.match(NUMBER_REPLY)?.[1];
+  if (!pick) return;
+  const history = await inp.store.getHistory(inp.conversationId);
+  const asked = [...history].reverse().find((m) => m.role === "assistant");
+  const verb = asked?.content.match(NUMBERED_ASK)?.[1];
+  if (!asked || !verb) return;
+  const timeZone = inp.config.practice.timezone;
+  const index = Number(pick) - 1;
+  const bookings = (
+    await inp.store.upcomingBookings(inp.businessId, inp.customerId, new Date().toISOString())
+  ).filter((b) => b.reference && b.startsAt);
+  const chosen = bookings[index];
+  const shown = asked.content.split("\n").find((l) => l.startsWith(`${pick}. `));
+  if (!chosen || !shown || shown.slice(3).trim() !== bookingLabel(chosen, timeZone)) {
+    return "Your bookings have changed since I sent that list. Say cancel or move again and I'll show the current ones.";
+  }
+  if (verb === "cancel") {
+    inp.hooks?.onToolUse?.("cancel_appointment", { reference: chosen.reference });
+    const result = JSON.parse(await executeTool("cancel_appointment", { reference: chosen.reference }, ctx));
+    return result.status === "cancelled"
+      ? cancellationConfirmation(result, timeZone)
+      : "I couldn't cancel that one. Please try again or contact the practice.";
+  }
+  return `What day and time would you like to move your ${bookingLabel(chosen, timeZone)} to? (reference ${chosen.reference})`;
 }
 
 async function handleDirectChange(
@@ -249,7 +288,13 @@ async function handleDirectChange(
   if (result.status === "cancelled") {
     return cancellationConfirmation(result, timeZone);
   }
-  const bookings: BookingSummary[] = result.bookings ?? [];
+  // The tool result carries local day/time but no startsAt, so a label built from it has no date.
+  // Read the bookings from the store so every line says which day it is.
+  const bookings: BookingSummary[] = result.bookings?.length
+    ? (await inp.store.upcomingBookings(inp.businessId, inp.customerId, new Date().toISOString())).filter(
+        (b) => b.reference && b.startsAt,
+      )
+    : [];
   if (bookings.length === 0)
     return "I couldn't find a matching upcoming booking in this chat.";
   if (bookings.length === 1) {
@@ -259,15 +304,7 @@ async function handleDirectChange(
       " to?"
     );
   }
-  const options = bookings
-    .slice(0, 5)
-    .map((booking) => "• " + bookingLabel(booking, timeZone))
-    .join("\n");
-  const more =
-    bookings.length > 5
-      ? "\nYou can also tell me another date to look for."
-      : "";
-  return "Which booking would you like to " + command + "?\n" + options + more;
+  return numberedList(command, bookings, timeZone);
 }
 
 // One inbound message to one reply. Persists both sides. Runs the tool
@@ -285,7 +322,8 @@ export async function runBrain(inp: BrainInput): Promise<string> {
     businessId: inp.businessId,
     customerId: inp.customerId,
   };
-  const directReply = await handleDirectChange(inp, ctx);
+  const directReply =
+    (await handleNumberedChoice(inp, ctx)) ?? (await handleDirectChange(inp, ctx));
   if (directReply) {
     await inp.store.appendMessage(inp.conversationId, {
       role: "assistant",
