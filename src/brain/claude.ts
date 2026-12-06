@@ -104,7 +104,10 @@ function bookingLabel(booking: BookingSummary, timeZone: string): string {
 
 const CHANGE_REQUEST = /\b(cancel|postpone|reschedule|move)\b/i;
 const CANCEL_COMMAND =
-  /^(?:(?:no|yes|actually),?\s+)?(?:(?:please|can you|could you|i (?:need|want|would like) to|i'd like to)\s+)?cancel\b/i;
+  /^(?:(?:hi|hello|hey|no|yes|actually|please),?\s+)*(?:(?:please|kindly|can you|could you|i (?:need|want|would like) to|i'd like to)\s+)?cancel\b/i;
+// A reply that is plausibly choosing or confirming a booking: an affirmation, "book", or a clock time.
+const BOOKING_REPLY =
+  /\b(?:yes|yep|yeah|please|book|confirm|go ahead|that works|sounds good|sure)\b|\b(?:[01]?\d|2[0-3])[:h][0-5]\d\b|\b(?:1[0-2]|[1-9])\s?(?:am|pm)\b/i;
 const NEW_BOOKING_REQUEST =
   /\b(?:book|rebook|schedule|make)\s+(?:me\s+)?(?:an?|another|a new|the|my)\s+(?:appointment|consultation|booking|table)\b/i;
 const CLOCK = "(?:[01]?\\d|2[0-3]):[0-5]\\d";
@@ -208,6 +211,25 @@ function cancellationConfirmation(
   );
 }
 
+// Plain-words fallback when a change could not be confirmed. Lists what the customer has booked
+// so they can answer with a day or a number, never asks for exact timestamps.
+async function changeHelp(inp: BrainInput, tool?: string): Promise<string> {
+  const timeZone = inp.config.practice.timezone;
+  const bookings = (
+    await inp.store.upcomingBookings(inp.businessId, inp.customerId, new Date().toISOString())
+  ).filter((b) => b.reference && b.startsAt);
+  const verb = tool === "cancel_appointment" ? "cancel" : "move";
+  if (bookings.length === 0)
+    return "I can't see an upcoming booking on this number. If you booked with a different number, send me your reference (it looks like C7-AB12) and I'll sort it out.";
+  if (bookings.length === 1)
+    return `I found your ${bookingLabel(bookings[0], timeZone)}. Reply "${verb} it" and I'll do that now.`;
+  const options = bookings
+    .slice(0, 5)
+    .map((b, i) => `${i + 1}. ${bookingLabel(b, timeZone)}`)
+    .join("\n");
+  return `Which booking would you like to ${verb}? Reply with the number:\n${options}`;
+}
+
 async function handleDirectChange(
   inp: BrainInput,
   ctx: ToolCtx,
@@ -283,7 +305,6 @@ export async function runBrain(inp: BrainInput): Promise<string> {
     const [booking] = change.bookings;
     const args =
       change.tool === "cancel_appointment" &&
-      change.originalTime &&
       CANCEL_COMMAND.test(change.request.replaceAll("’", "'"))
         ? { reference: booking.reference }
         : change.sameDayTime
@@ -317,11 +338,18 @@ export async function runBrain(inp: BrainInput): Promise<string> {
       cache_control: { type: "ephemeral" },
     },
   ];
+  const knownName = await inp.store.getCustomerName(inp.customerId);
+  if (knownName) {
+    system.push({
+      type: "text",
+      text: `Customer name on file: ${knownName}. Use it. Do not ask for their name again; only confirm it if they say the booking is for someone else.`,
+    });
+  }
   if (change) {
     system.push({
       type: "text",
       text:
-        "The customer is changing an existing booking. Keep that action across clarification turns. The matching upcoming bookings below come from the database, with dates and times in the practice's time zone. Use only a listed reference and match the customer's original date and time before applying a change. For a time-only answer when moving an identified booking, keep its original date unless the customer asked for another date. When the customer chooses a new time, call reschedule_appointment even if an earlier availability reply omitted it. Matching bookings: " +
+        "The customer is changing an existing booking. Keep that action across clarification turns. The matching upcoming bookings below come from the database, with dates and times in the practice's time zone. Use only a listed reference and match the customer's original date and time before applying a change. For a time-only answer when moving an identified booking, keep its original date unless the customer asked for another date. When the customer chooses a new time, call reschedule_appointment even if an earlier availability reply omitted it. If exactly one booking matches, act on it; do not ask the customer for its date, time or reference. If several match, list them in plain words and ask which one, so they can answer with a day or a number. Matching bookings: " +
         JSON.stringify(change.bookings),
     });
   }
@@ -380,8 +408,7 @@ export async function runBrain(inp: BrainInput): Promise<string> {
         change &&
         (BOOKING_CONFIRMATION.test(text) || CHANGE_CONFIRMATION.test(text))
       ) {
-        finalText =
-          "I couldn't confirm that change. Please confirm the original appointment date and time.";
+        finalText = await changeHelp(inp, change.tool);
         break;
       }
       const listedThisTurn = toolLog.includes("list_upcoming_bookings");
@@ -420,8 +447,7 @@ export async function runBrain(inp: BrainInput): Promise<string> {
       }
       finalText = text;
       if (CHANGE_CONFIRMATION.test(text)) {
-        finalText =
-          "I couldn't confirm that change. Please tell me which booking you'd like to change.";
+        finalText = await changeHelp(inp, change?.tool);
       }
       break;
     }
@@ -458,13 +484,18 @@ export async function runBrain(inp: BrainInput): Promise<string> {
         continue;
       }
       if (forcedThisRound && tu.name === "book_appointment") {
-        // A forced call must not invent details: the name has to be in the customer's latest message,
-        // so a name given earlier cannot be reused to book something the customer did not just ask for.
+        // A forced call must not invent details: the name has to be one the customer actually gave
+        // (this chat or on file). The model may not make one up.
         const given = String(args.name ?? "")
           .trim()
           .toLowerCase();
+        // A name given earlier in this chat, or on file, is still theirs, but only when the latest
+        // message is a real booking reply. A pleasantry like "ok thanks" must never trigger a booking.
+        const knownNames = [...history.filter((m) => m.role === "user").map((m) => m.content), knownName ?? ""];
         const saidByCustomer =
-          given.length > 1 && inp.userText.toLowerCase().includes(given);
+          given.length > 1 &&
+          (inp.userText.toLowerCase().includes(given) ||
+            (BOOKING_REPLY.test(inp.userText) && knownNames.some((t) => t.toLowerCase().includes(given))));
         if (!saidByCustomer) {
           toolLog.push("book_appointment:rejected-unverified-name");
           results.push({

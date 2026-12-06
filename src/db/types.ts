@@ -96,6 +96,10 @@ export interface Store {
     sent: boolean,
   ): Promise<void>;
   getOrCreateCustomer(businessId: string, waPhone: string): Promise<Customer>;
+  /** Name on file for a customer, if any. */
+  getCustomerName(customerId: string): Promise<string | undefined>;
+  /** Remember the first name a customer gives. Never overwrites a name already on file. */
+  setCustomerName(customerId: string, name: string): Promise<void>;
   getOrCreateConversation(
     businessId: string,
     customerId: string,

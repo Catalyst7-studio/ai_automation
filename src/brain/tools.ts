@@ -287,7 +287,8 @@ export async function executeTool(
         status: "confirmed",
         reference,
       });
-      return JSON.stringify({ status: "confirmed", reference, name: name_, party, date, time });
+      await ctx.store.setCustomerName(ctx.customerId, name_);
+    return JSON.stringify({ status: "confirmed", reference, name: name_, party, date, time });
     }
 
     // Single / per-staff: calendar-backed slot booking.
@@ -322,6 +323,7 @@ export async function executeTool(
       reference,
       backendEventId: eventId,
     });
+    await ctx.store.setCustomerName(ctx.customerId, name_);
     return JSON.stringify({ status: "confirmed", reference, name: name_, service, date, time });
   }
 

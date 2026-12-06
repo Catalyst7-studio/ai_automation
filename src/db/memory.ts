@@ -185,6 +185,15 @@ export class MemoryStore implements Store {
     return c;
   }
 
+  async getCustomerName(customerId: string): Promise<string | undefined> {
+    return this.customersById.get(customerId)?.name;
+  }
+
+  async setCustomerName(customerId: string, name: string): Promise<void> {
+    const c = this.customersById.get(customerId);
+    if (c && !c.name && name.trim()) c.name = name.trim();
+  }
+
   async getOrCreateConversation(
     _businessId: string,
     customerId: string,
