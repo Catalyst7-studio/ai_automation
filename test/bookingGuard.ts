@@ -130,6 +130,13 @@ async function main(): Promise<void> {
   });
   assert.equal((await f.backend.getBusy(f.date, "Africa/Johannesburg")).length, 0, "no booking from a stale name");
 
+  // 7. Regression: a name given at the start is reused when the customer then confirms a booking.
+  const g = await scenario("yes book it for 12:00", [text("You're all booked, see you then!"), book("Trevor McCain", date), text("You're booked, see you Monday at 12:00.")], {
+    earlier: ["Hi, my name is Trevor McCain"],
+  });
+  assert.equal((await g.backend.getBusy(g.date, "Africa/Johannesburg")).length, 1, "earlier name is reused on a booking reply");
+  assert.doesNotMatch(g.reply, /your name/i, "does not ask for the name again");
+
   console.log("booking guard: all checks passed");
   mock.close();
 }

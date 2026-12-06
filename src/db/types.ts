@@ -96,6 +96,10 @@ export interface Store {
     sent: boolean,
   ): Promise<void>;
   getOrCreateCustomer(businessId: string, waPhone: string): Promise<Customer>;
+  /** Name on file for a customer, if any. */
+  getCustomerName(customerId: string): Promise<string | undefined>;
+  /** Remember the name a customer gives. Fills an empty name or completes a first name saved alone; never replaces a full name. */
+  setCustomerName(customerId: string, name: string): Promise<void>;
   getOrCreateConversation(
     businessId: string,
     customerId: string,

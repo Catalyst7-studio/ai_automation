@@ -37,7 +37,7 @@ async function main(): Promise<void> {
   const slot = await firstOpen(ctx, 6);
   const booked = await call(
     "book_appointment",
-    { name: "Sipho", date: slot.date, time: slot.time, party: 6 },
+    { name: "Sipho Nkosi", date: slot.date, time: slot.time, party: 6 },
     ctx,
   );
   assert.strictEqual(booked.status, "confirmed", "party of 6 reserves");
@@ -45,7 +45,7 @@ async function main(): Promise<void> {
 
   // Fill the slot to 38 of 40 covers (6 + 8 + 8 + 8 + 8), each within the party limit,
   // then the slot has only 2 left.
-  for (const name of ["A", "B", "C2", "D2"]) {
+  for (const name of ["Ann Adams", "Ben Brown", "Cy Clarke", "Di Dube"]) {
     const r = await call("book_appointment", { name, date: slot.date, time: slot.time, party: 8 }, ctx);
     assert.strictEqual(r.status, "confirmed", `filling booking for ${name} should confirm`);
   }
@@ -59,11 +59,11 @@ async function main(): Promise<void> {
   assert.ok(availSmall.open.includes(slot.time), "slot with 2 seats left is still offered to a party of 2");
 
   // Booking the full slot for 6 is rejected as unavailable.
-  const over = await call("book_appointment", { name: "C", date: slot.date, time: slot.time, party: 6 }, ctx);
+  const over = await call("book_appointment", { name: "Cara Smith", date: slot.date, time: slot.time, party: 6 }, ctx);
   assert.strictEqual(over.status, "unavailable", "overbooking the slot is rejected");
 
   // A party over the limit becomes an enquiry.
-  const big = await call("book_appointment", { name: "D", date: slot.date, time: slot.time, party: 12 }, ctx);
+  const big = await call("book_appointment", { name: "Dan Smith", date: slot.date, time: slot.time, party: 12 }, ctx);
   assert.strictEqual(big.status, "party_too_large", "party over the limit is routed to enquiry");
 
   console.log("covers test passed:");

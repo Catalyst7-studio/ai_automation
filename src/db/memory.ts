@@ -185,6 +185,18 @@ export class MemoryStore implements Store {
     return c;
   }
 
+  async getCustomerName(customerId: string): Promise<string | undefined> {
+    return this.customersById.get(customerId)?.name;
+  }
+
+  async setCustomerName(customerId: string, name: string): Promise<void> {
+    const c = this.customersById.get(customerId);
+    const next = name.trim();
+    if (!c || !next) return;
+    // Fill an empty name, or complete a first name that was saved on its own.
+    if (!c.name || (!/\s/.test(c.name) && next.toLowerCase().startsWith(c.name.toLowerCase() + " "))) c.name = next;
+  }
+
   async getOrCreateConversation(
     _businessId: string,
     customerId: string,

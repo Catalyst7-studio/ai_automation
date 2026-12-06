@@ -129,6 +129,26 @@ export class SupabaseStore implements Store {
     if (error) throw error;
   }
 
+  async getCustomerName(customerId: string): Promise<string | undefined> {
+    const { data, error } = await this.db
+      .from("customers")
+      .select("name")
+      .eq("id", customerId)
+      .maybeSingle();
+    if (error) throw error;
+    return data?.name ?? undefined;
+  }
+
+  async setCustomerName(customerId: string, name: string): Promise<void> {
+    const next = name.trim();
+    if (!next) return;
+    const current = await this.getCustomerName(customerId);
+    // Fill an empty name, or complete a first name that was saved on its own.
+    if (current && (/\s/.test(current) || !next.toLowerCase().startsWith(current.toLowerCase() + " "))) return;
+    const { error } = await this.db.from("customers").update({ name: next }).eq("id", customerId);
+    if (error) throw error;
+  }
+
   async getOrCreateCustomer(
     businessId: string,
     waPhone: string,

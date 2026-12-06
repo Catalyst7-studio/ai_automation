@@ -39,7 +39,7 @@ const ALL_TOOLS: Record<string, Anthropic.Tool> = {
     input_schema: {
       type: "object",
       properties: {
-        name: { type: "string" },
+        name: { type: "string", description: "The customer's full name: first name and surname." },
         service: { type: "string" },
         date: { type: "string", description: "YYYY-MM-DD" },
         weekday: { type: "string", description: "The weekday the customer named, if any (e.g. Monday). The date must fall on it." },
@@ -81,7 +81,7 @@ const ALL_TOOLS: Record<string, Anthropic.Tool> = {
   join_waitlist: {
     name: "join_waitlist",
     description:
-      "Adds the customer to the waitlist for a date when it is full. Needs their name and the date they want. They are messaged if a space opens.",
+      "Adds the customer to the waitlist for a date when it is full. Needs their full name (first name and surname) and the date they want. They are messaged if a space opens.",
     input_schema: {
       type: "object",
       properties: {
@@ -250,6 +250,12 @@ export async function executeTool(
     const date = String(input.date ?? "").trim();
     const time = String(input.time ?? "").trim();
     const name_ = String(input.name ?? "").trim();
+    if (name_.split(/\s+/).filter(Boolean).length < 2) {
+      return JSON.stringify({
+        status: "needs_surname",
+        message: "Bookings need the customer's full name. Ask for their surname, then call book_appointment again with first name and surname.",
+      });
+    }
     const service = String(input.service ?? "").trim();
     const party = toParty(input.party);
     const mismatch = weekdayMismatch(date, input.weekday, timeZone);
@@ -287,7 +293,8 @@ export async function executeTool(
         status: "confirmed",
         reference,
       });
-      return JSON.stringify({ status: "confirmed", reference, name: name_, party, date, time });
+      await ctx.store.setCustomerName(ctx.customerId, name_);
+    return JSON.stringify({ status: "confirmed", reference, name: name_, party, date, time });
     }
 
     // Single / per-staff: calendar-backed slot booking.
@@ -322,6 +329,7 @@ export async function executeTool(
       reference,
       backendEventId: eventId,
     });
+    await ctx.store.setCustomerName(ctx.customerId, name_);
     return JSON.stringify({ status: "confirmed", reference, name: name_, service, date, time });
   }
 
