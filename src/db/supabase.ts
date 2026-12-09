@@ -555,4 +555,19 @@ export class SupabaseStore implements Store {
     if (error) throw error;
     return data === true;
   }
+
+  async moveBookingHold(
+    engagementId: string,
+    startsAt: string,
+    endsAt: string,
+  ): Promise<"moved" | "conflict" | "none"> {
+    const { data, error } = await this.db.rpc("move_booking_hold", {
+      linked_engagement_id: engagementId,
+      new_starts_at: startsAt,
+      new_ends_at: endsAt,
+    });
+
+    if (error) throw error;
+    return data === "moved" || data === "conflict" ? data : "none";
+  }
 }

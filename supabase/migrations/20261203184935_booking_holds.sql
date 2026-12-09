@@ -93,7 +93,7 @@ begin
   set status = 'expired',
       released_at = now()
   where status = 'held'
-    and expires_at <= now();
+    and booking_holds.expires_at <= now();
 
   begin
     insert into booking_holds (

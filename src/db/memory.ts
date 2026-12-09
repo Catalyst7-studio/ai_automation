@@ -300,6 +300,32 @@ export class MemoryStore implements Store {
     return true;
   }
 
+  async moveBookingHold(
+    engagementId: string,
+    startsAt: string,
+    endsAt: string,
+  ): Promise<"moved" | "conflict" | "none"> {
+    const hold = [...this.bookingHolds.values()].find(
+      (candidate) => candidate.engagementId === engagementId && candidate.status === "confirmed",
+    );
+    if (!hold) return "none";
+    const start = Date.parse(startsAt);
+    const end = Date.parse(endsAt);
+    const clash = [...this.bookingHolds.values()].some(
+      (other) =>
+        other.id !== hold.id &&
+        other.businessId === hold.businessId &&
+        other.resource === hold.resource &&
+        (other.status === "held" || other.status === "confirmed") &&
+        start < Date.parse(other.endsAt) &&
+        end > Date.parse(other.startsAt),
+    );
+    if (clash) return "conflict";
+    hold.startsAt = startsAt;
+    hold.endsAt = endsAt;
+    return "moved";
+  }
+
   async claimMessage(
     _businessId: string,
     providerMessageId: string,
