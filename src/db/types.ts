@@ -120,6 +120,8 @@ export interface Store {
     leaseToken: string,
   ): Promise<boolean>;
   releaseEngagementHold(engagementId: string): Promise<boolean>;
+  /** Move a booking's confirmed hold to a new time. 'none' means no hold is on file for it. */
+  moveBookingHold(engagementId: string, startsAt: string, endsAt: string): Promise<"moved" | "conflict" | "none">;
   
   // Dedupe inbound webhooks. Returns true the first time a provider message id
   // is seen (safe to process), false if it was already handled.

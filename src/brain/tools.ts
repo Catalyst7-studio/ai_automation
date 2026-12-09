@@ -15,6 +15,16 @@ export interface ToolCtx {
   customerId: string;
 }
 
+// One bookable resource per practice. Per-staff packs will key this by staff member.
+const BOOKING_RESOURCE = "practice";
+
+function slotJustTaken(): string {
+  return JSON.stringify({
+    status: "unavailable",
+    message: "That time was just taken by another booking. Call check_availability and offer a different listed time.",
+  });
+}
+
 // Every tool the Core knows. A pack lists which it uses in pack.json.
 const ALL_TOOLS: Record<string, Anthropic.Tool> = {
   check_availability: {
@@ -310,27 +320,46 @@ export async function executeTool(
     }
 
     const startISO = new Date(practiceTime(date, time, timeZone)).toISOString();
-    const { eventId } = await ctx.backend.createEvent({
-      service,
-      name: name_,
-      startISO,
-      durationMin,
-    });
-    const reference = "C7-" + Math.random().toString(36).slice(2, 6).toUpperCase();
-    await ctx.store.createEngagement({
+
+    // The calendar check above is advisory: two customers can both see the slot open.
+    // The database claim is the gate. It refuses any overlap, so only one of them gets a hold.
+    const hold = await ctx.store.claimBookingHold({
       businessId: ctx.businessId,
-      customerId: ctx.customerId,
-      kind: "appointment",
-      bookingName: name_,
-      service,
+      resource: BOOKING_RESOURCE,
       startsAt: startISO,
-      durationMin,
-      status: "confirmed",
-      reference,
-      backendEventId: eventId,
+      endsAt: new Date(Date.parse(startISO) + durationMin * 60000).toISOString(),
     });
-    await ctx.store.setCustomerName(ctx.customerId, name_);
-    return JSON.stringify({ status: "confirmed", reference, name: name_, service, date, time });
+    if (!hold) return slotJustTaken();
+
+    let eventId: string | undefined;
+    try {
+      ({ eventId } = await ctx.backend.createEvent({ service, name: name_, startISO, durationMin }));
+      const reference = "C7-" + Math.random().toString(36).slice(2, 6).toUpperCase();
+      const engagement = await ctx.store.createEngagement({
+        businessId: ctx.businessId,
+        customerId: ctx.customerId,
+        kind: "appointment",
+        bookingName: name_,
+        service,
+        startsAt: startISO,
+        durationMin,
+        status: "confirmed",
+        reference,
+        backendEventId: eventId,
+      });
+      if (!(await ctx.store.confirmBookingHold(hold.id, hold.leaseToken, engagement.id))) {
+        // The hold lapsed before we could confirm it, so the slot may now belong to someone else.
+        await ctx.store.updateEngagement(engagement.id, { status: "cancelled" });
+        await ctx.backend.cancelEvent(eventId);
+        return slotJustTaken();
+      }
+      await ctx.store.setCustomerName(ctx.customerId, name_);
+      return JSON.stringify({ status: "confirmed", reference, name: name_, service, date, time });
+    } catch (error) {
+      await ctx.store.releaseBookingHold(hold.id, hold.leaseToken).catch(() => undefined);
+      if (eventId) await ctx.backend.cancelEvent(eventId).catch(() => undefined);
+      throw error;
+    }
   }
 
   if (name === "reschedule_appointment") {
@@ -366,11 +395,36 @@ export async function executeTool(
 
     const startISO = new Date(start).toISOString();
 
+    // Take the new slot in the hold table before touching the calendar. A booking that already
+    // has a hold slides its own hold across (so it may overlap its old time); an older booking
+    // without one claims a fresh hold. Either way another booking's overlap is refused.
+    const newEnd = new Date(start + durationMin * 60000).toISOString();
+    const moved = await ctx.store.moveBookingHold(eng.id, startISO, newEnd);
+    if (moved === "conflict") return slotJustTaken();
+    const hold =
+      moved === "none"
+        ? await ctx.store.claimBookingHold({ businessId: ctx.businessId, resource: BOOKING_RESOURCE, startsAt: startISO, endsAt: newEnd })
+        : null;
+    if (moved === "none" && !hold) return slotJustTaken();
+    const undoHold = async () => {
+      if (hold) await ctx.store.releaseBookingHold(hold.id, hold.leaseToken).catch(() => undefined);
+      else if (eng.startsAt) {
+        const oldEnd = new Date(Date.parse(eng.startsAt) + durationMin * 60000).toISOString();
+        await ctx.store.moveBookingHold(eng.id, new Date(eng.startsAt).toISOString(), oldEnd).catch(() => undefined);
+      }
+    };
+
     const canMove = eng.backendEventId && eng.startsAt;
-    const eventId = canMove
-      ? eng.backendEventId!
-      : (await ctx.backend.createEvent({ service: eng.service ?? "appointment", name: "", startISO, durationMin })).eventId;
-    if (canMove) await ctx.backend.moveEvent(eventId, startISO, durationMin);
+    let eventId: string;
+    try {
+      eventId = canMove
+        ? eng.backendEventId!
+        : (await ctx.backend.createEvent({ service: eng.service ?? "appointment", name: "", startISO, durationMin })).eventId;
+      if (canMove) await ctx.backend.moveEvent(eventId, startISO, durationMin);
+    } catch (error) {
+      await undoHold();
+      throw error;
+    }
     try {
       await ctx.store.updateEngagement(eng.id, {
         startsAt: startISO,
@@ -380,10 +434,12 @@ export async function executeTool(
         followupSentAt: undefined,
       });
     } catch (error) {
+      await undoHold();
       if (canMove) await ctx.backend.moveEvent(eventId, eng.startsAt!, durationMin);
       else await ctx.backend.cancelEvent(eventId);
       throw error;
     }
+    if (hold) await ctx.store.confirmBookingHold(hold.id, hold.leaseToken, eng.id);
     return JSON.stringify({ status: "confirmed", reference: eng.reference, service: eng.service, date, time });
   }
 
@@ -393,6 +449,7 @@ export async function executeTool(
     if (typeof eng === "string") return eng;
     if (eng.backendEventId) await ctx.backend.cancelEvent(eng.backendEventId);
     await ctx.store.updateEngagement(eng.id, { status: "cancelled" });
+    await ctx.store.releaseEngagementHold(eng.id);
     // The freed slot is offered to the waitlist by the waitlist job (within ~15 min).
     return JSON.stringify({ status: "cancelled", reference: eng.reference, service: eng.service, startsAt: eng.startsAt });
   }
